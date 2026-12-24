@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#081e4c">
+<title>圣诞放映室</title>
+<style>
+body{background:radial-gradient(ellipse at 50% 10%,#193c72,#081b42 75%);color:#ffedc0;margin:0;display:grid;min-height:100dvh;place-content:center;text-align:center;font:16px/1.6 system-ui,sans-serif}
+h1{font:600 30px KaiTi,serif;letter-spacing:.12em}
+em{font:42px Georgia;color:#ffce72}
+p{margin:12px 18px;color:#f6e6c9}
+</style>
+</head>
+<body>
+<section><em>✧ ❄ ✧</em><h1>圣诞放映室</h1><p id="msg" role="status">请用收到的完整链接打开</p></section>
+<script>
+window.addEventListener('hashchange',()=>location.reload());
+(async()=>{
+  const msg=document.getElementById('msg');
+  if (!/^#[A-Za-z0-9_-]{43}$/.test(location.hash)) return;
+  if (!crypto.subtle || location.protocol==='file:') {
+    msg.textContent='请在浏览器里打开 HTTPS 链接';
+    return;
+  }
+  msg.textContent='正在开灯…';
+  const raw=atob(location.hash.slice(1).replaceAll('-','+').replaceAll('_','/')+'=');
+  const key=await crypto.subtle.importKey('raw',Uint8Array.from(raw,c=>c.charCodeAt(0)),'AES-GCM',false,['decrypt']);
+  async function read(name) {
+    const response=await fetch(name,{credentials:'omit'});
+    if(!response.ok) throw Error('network');
+    const data=new Uint8Array(await response.arrayBuffer());
+    return crypto.subtle.decrypt({name:'AES-GCM',iv:data.subarray(0,12),additionalData:new TextEncoder().encode(name)},key,data.subarray(12));
+  }
+  let page;
+  try { page=JSON.parse(new TextDecoder().decode(await read('start.bin'))) }
+  catch (err) {
+    msg.textContent=err.name==='OperationError'?'这张票打不开，请使用最新的完整链接':'没能连上放映室，请刷新重试';
+    return;
+  }
+  const jobs=new Map(), urls=new Map(), batch=new Map();
+  for(const [file,items] of Object.entries(page.batches))
+    for(const [id] of items) batch.set(id,file);
+  function once(id,load) {
+    if(!jobs.has(id)) jobs.set(id,load().catch(err=>{jobs.delete(id); throw err}));
+    return jobs.get(id);
+  }
+  window.loadClip=el=>once(el.id,async()=>{
+    const parts=await Promise.all(page.clips[el.id].map(read));
+    el.src=URL.createObjectURL(new Blob(parts,{type:el.localName+'/mp4'}));
+  });
+  async function mount(img) {
+    const id=Number(img.dataset.photo);
+    const file=batch.get(id);
+    try {
+      await once(file,async()=>{
+        const data=await read(file);
+        let offset=0;
+        for(const [n,length] of page.batches[file]) {
+          urls.set(n,URL.createObjectURL(new Blob([new Uint8Array(data,offset,length)],{type:'image/webp'})));
+          offset+=length;
+        }
+      });
+      if(Number(img.dataset.photo)===id) img.src=urls.get(id);
+    } catch {
+      if(Number(img.dataset.photo)===id) img.alt='没有载入，翻回来再试试';
+    }
+  }
+  const observer=new IntersectionObserver(entries=>{
+    for(const e of entries) if(e.isIntersecting) {
+      observer.unobserve(e.target);
+      mount(e.target);
+    }
+  },{rootMargin:'140px'});
+  window.putPhoto=(img,id)=>{
+    img.dataset.photo=id;
+    if(urls.has(id)) img.src=urls.get(id);
+    else if(img.id==='photo') { img.removeAttribute('src'); mount(img) }
+    else observer.observe(img);
+  };
+  document.title=page.title;
+  document.querySelector('style').textContent=page.css;
+  document.body.innerHTML=page.body;
+  const app=document.createElement('script');
+  app.textContent=page.js;
+  document.body.append(app);
+})();
+</script>
+</body>
+</html>
